@@ -116,8 +116,10 @@ DEFAULT_POLICY_RULES = [
     {
         "name": "minor_delay_notification",
         "description": "Delays of 10-19 mins: proactive notification and rider priority alert, no refund.",
+        "complaint_category": "delivery_delay",
         "min_delay_mins": 10,
         "refund_percent": 0.0,
+        "gold_bonus_percent": 0.0,
         "max_refund_amount": Decimal("0.00"),
         "auto_approve_limit": Decimal("0.00"),
         "require_escalation_above": Decimal("0.00"),
@@ -127,8 +129,10 @@ DEFAULT_POLICY_RULES = [
     {
         "name": "moderate_delay_partial_refund",
         "description": "Delays of 20-34 mins: eligible for 25% partial refund up to INR 150.",
+        "complaint_category": "delivery_delay",
         "min_delay_mins": 20,
         "refund_percent": 25.0,
+        "gold_bonus_percent": 10.0,
         "max_refund_amount": Decimal("150.00"),
         "auto_approve_limit": Decimal("150.00"),
         "require_escalation_above": Decimal("150.00"),
@@ -138,12 +142,53 @@ DEFAULT_POLICY_RULES = [
     {
         "name": "severe_delay_compensation",
         "description": "Delays >= 35 mins: eligible for 50% refund up to INR 300; > INR 250 requires escalation.",
+        "complaint_category": "delivery_delay",
         "min_delay_mins": 35,
         "refund_percent": 50.0,
+        "gold_bonus_percent": 15.0,
         "max_refund_amount": Decimal("300.00"),
         "auto_approve_limit": Decimal("250.00"),
         "require_escalation_above": Decimal("250.00"),
         "max_customer_refunds_30d": 3,
+        "is_active": True,
+    },
+    {
+        "name": "missing_or_incorrect_items",
+        "description": "Missing or incorrect items: 40% partial refund up to INR 250.",
+        "complaint_category": "missing_items",
+        "min_delay_mins": 0,
+        "refund_percent": 40.0,
+        "gold_bonus_percent": 10.0,
+        "max_refund_amount": Decimal("250.00"),
+        "auto_approve_limit": Decimal("200.00"),
+        "require_escalation_above": Decimal("200.00"),
+        "max_customer_refunds_30d": 3,
+        "is_active": True,
+    },
+    {
+        "name": "cancelled_order_full_refund",
+        "description": "Cancelled order compensation: up to 100% refund capped at INR 500; > INR 400 escalates.",
+        "complaint_category": "cancelled_order",
+        "min_delay_mins": 0,
+        "refund_percent": 100.0,
+        "gold_bonus_percent": 0.0,
+        "max_refund_amount": Decimal("500.00"),
+        "auto_approve_limit": Decimal("400.00"),
+        "require_escalation_above": Decimal("400.00"),
+        "max_customer_refunds_30d": 4,
+        "is_active": True,
+    },
+    {
+        "name": "gold_member_delay_benefit",
+        "description": "Zomato Gold benefit for >= 15 min delay: 20% refund + Gold credit bonus up to INR 200.",
+        "complaint_category": "gold_delay",
+        "min_delay_mins": 15,
+        "refund_percent": 20.0,
+        "gold_bonus_percent": 15.0,
+        "max_refund_amount": Decimal("200.00"),
+        "auto_approve_limit": Decimal("200.00"),
+        "require_escalation_above": Decimal("200.00"),
+        "max_customer_refunds_30d": 5,
         "is_active": True,
     },
 ]
@@ -168,12 +213,15 @@ async def seed_database(session: AsyncSession) -> dict[str, int]:
             inserted["riders"] += 1
 
     for item in DEFAULT_POLICY_RULES:
-        exists = await session.scalar(
-            select(PolicyRule.id).where(PolicyRule.name == item["name"])
+        existing_policy = await session.scalar(
+            select(PolicyRule).where(PolicyRule.name == item["name"])
         )
-        if not exists:
+        if existing_policy is None:
             session.add(PolicyRule(**item))
             inserted["policy_rules"] += 1
+        elif existing_policy.gold_bonus_percent != item["gold_bonus_percent"]:
+            existing_policy.gold_bonus_percent = item["gold_bonus_percent"]
+            existing_policy.complaint_category = item["complaint_category"]
 
     await session.commit()
     return inserted

@@ -35,14 +35,22 @@ class PolicyRule(Base):
         CheckConstraint(
             "max_customer_refunds_30d >= 1", name="ck_policy_max_customer_refunds_positive"
         ),
+        CheckConstraint(
+            "gold_bonus_percent >= 0.0 AND gold_bonus_percent <= 50.0",
+            name="ck_policy_gold_bonus_range",
+        ),
         Index("ix_policy_rules_active_delay", "is_active", "min_delay_mins"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
     description: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    complaint_category: Mapped[str] = mapped_column(
+        String(60), nullable=False, default="delivery_delay"
+    )
     min_delay_mins: Mapped[int] = mapped_column(Integer, nullable=False)
     refund_percent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    gold_bonus_percent: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     max_refund_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     auto_approve_limit: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     require_escalation_above: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)

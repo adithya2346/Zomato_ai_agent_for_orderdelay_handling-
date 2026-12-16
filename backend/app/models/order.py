@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -47,6 +48,10 @@ class Order(Base):
             "status IN ('placed', 'preparing', 'picked_up', 'in_transit', 'delayed', 'delivered', 'cancelled')",
             name="ck_orders_valid_status",
         ),
+        CheckConstraint(
+            "customer_membership_tier IN ('standard', 'silver', 'gold')",
+            name="ck_orders_valid_membership_tier",
+        ),
         Index("ix_orders_status_created", "status", "created_at"),
         Index("ix_orders_customer_created", "customer_id", "created_at"),
         Index("ix_orders_restaurant_id", "restaurant_id"),
@@ -56,6 +61,10 @@ class Order(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     order_code: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     customer_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    customer_membership_tier: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="standard"
+    )
+    is_gold_member: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     restaurant_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("restaurants.id", ondelete="RESTRICT"), nullable=False
     )

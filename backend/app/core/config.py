@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=20, ge=0, le=100)
     db_echo: bool = Field(default=False)
 
+    daily_refund_limit_inr: float = Field(default=5000.0, ge=0.0)
+    max_per_order_refund_inr: float = Field(default=1000.0, ge=0.0)
+
 
 @lru_cache
 def get_settings() -> Settings:

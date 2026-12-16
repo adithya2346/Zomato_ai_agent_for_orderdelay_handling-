@@ -14,6 +14,8 @@ RiskTier = Literal["low", "medium", "high", "critical"]
 class OrderBase(BaseModel):
     order_code: str = Field(..., min_length=3, max_length=32)
     customer_id: str = Field(..., min_length=1, max_length=64)
+    customer_membership_tier: Literal["standard", "silver", "gold"] = "standard"
+    is_gold_member: bool = False
     restaurant_id: int
     rider_id: int | None = None
     order_total: Decimal = Field(..., ge=0)

@@ -49,6 +49,9 @@ class ResolutionRead(BaseModel):
     proposed_action: ActionType
     approved_action: ApprovedActionType
     refund_amount: Decimal
+    credit_amount: Decimal
+    idempotency_key: str | None
+    transaction_ref: str | None
     policy_passed: bool
     rejection_reason: str | None
     status: ResolutionStatus
@@ -89,6 +92,8 @@ class RiderAlertRead(BaseModel):
     rider_id: int
     order_id: int
     alert_type: str
+    urgency: str
+    reason: str
     suggested_action: str
     status: str
     created_at: datetime
@@ -104,3 +109,38 @@ class AgentAuditLogRead(BaseModel):
     policy_checks: dict[str, Any]
     final_outcome: str
     created_at: datetime
+
+
+class PolicyEvaluateRequest(BaseModel):
+    order_id: int
+    predicted_delay_mins: float = Field(default=0.0, ge=0.0)
+    actual_delay_mins: float | None = Field(default=None, ge=0.0)
+    complaint_category: str | None = None
+    proposed_action: ActionType = "notify_only"
+    requested_refund_amount: Decimal | None = Field(default=None, ge=0)
+
+
+class PolicyEvaluateResponse(BaseModel):
+    eligible: bool
+    policy_passed: bool
+    approved_action: ApprovedActionType
+    permitted_refund_amount: Decimal
+    permitted_credit_amount: Decimal
+    matched_policy_name: str | None
+    requires_escalation: bool
+    reason: str
+    checks: dict[str, Any]
+
+
+class ResolutionExecuteRequest(PolicyEvaluateRequest):
+    idempotency_key: str = Field(..., min_length=4, max_length=64)
+    notify_channel: Literal["push", "sms", "email", "in_app"] = "push"
+    send_rider_alert: bool = False
+
+
+class OrderRefundSummaryResponse(BaseModel):
+    order_id: int
+    resolution: ResolutionRead | None
+    notifications: list[NotificationRead]
+    rider_alerts: list[RiderAlertRead]
+    audit_logs: list[AgentAuditLogRead]

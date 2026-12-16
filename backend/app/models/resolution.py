@@ -29,6 +29,7 @@ class Resolution(Base):
     __tablename__ = "resolutions"
     __table_args__ = (
         CheckConstraint("refund_amount >= 0", name="ck_resolutions_refund_nonneg"),
+        CheckConstraint("credit_amount >= 0", name="ck_resolutions_credit_nonneg"),
         CheckConstraint(
             "proposed_action IN ('notify_only', 'reroute_rider', 'voucher', 'partial_refund', 'full_refund', 'escalate_human')",
             name="ck_resolutions_valid_proposed_action",
@@ -53,6 +54,11 @@ class Resolution(Base):
     refund_amount: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), nullable=False, default=Decimal("0.00")
     )
+    credit_amount: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, default=Decimal("0.00")
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    transaction_ref: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     policy_passed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending_validation")

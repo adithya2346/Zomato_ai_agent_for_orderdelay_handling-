@@ -24,6 +24,10 @@ class RiderAlert(Base):
             "status IN ('dispatched', 'acknowledged', 'expired')",
             name="ck_rider_alerts_valid_status",
         ),
+        CheckConstraint(
+            "urgency IN ('low', 'medium', 'high', 'critical')",
+            name="ck_rider_alerts_valid_urgency",
+        ),
         Index("ix_rider_alerts_rider_created", "rider_id", "created_at"),
         Index("ix_rider_alerts_order_id", "order_id"),
     )
@@ -36,6 +40,8 @@ class RiderAlert(Base):
         Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False
     )
     alert_type: Mapped[str] = mapped_column(String(40), nullable=False, default="reroute")
+    urgency: Mapped[str] = mapped_column(String(20), nullable=False, default="medium")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
     suggested_action: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="dispatched")
     created_at: Mapped[datetime] = mapped_column(
