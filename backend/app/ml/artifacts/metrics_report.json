@@ -1,0 +1,68 @@
+{
+  "model_version": "v1.0.0-synthetic",
+  "prototype_disclaimer": "Metrics are evaluated on a synthetic-data test split and do not represent production Zomato accuracy.",
+  "dataset": {
+    "total_samples": 25000,
+    "train_samples": 17499,
+    "val_samples": 3751,
+    "test_samples": 3750,
+    "sla_breach_rate": 0.2764,
+    "mean_delay_minutes": 2.5499,
+    "random_seed": 42
+  },
+  "training": {
+    "device": "cpu",
+    "best_epoch": 22,
+    "best_val_loss": 0.6296
+  },
+  "pytorch_model": {
+    "regression": {
+      "mae": 0.8208,
+      "rmse": 1.8218,
+      "r2": 0.9223
+    },
+    "classification": {
+      "accuracy": 0.9163,
+      "precision": 0.8661,
+      "recall": 0.8243,
+      "f1_score": 0.8447,
+      "roc_auc": 0.9714,
+      "pr_auc": 0.9373,
+      "brier_score": 0.0591
+    }
+  },
+  "baselines": {
+    "regression": {
+      "dummy_mean": {
+        "mae": 3.8493,
+        "rmse": 6.5366,
+        "r2": -0.0001
+      },
+      "ridge_linear": {
+        "mae": 2.1239,
+        "rmse": 4.1374,
+        "r2": 0.5993
+      }
+    },
+    "classification": {
+      "dummy_majority": {
+        "accuracy": 0.7237,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1_score": 0.0,
+        "roc_auc": 0.5,
+        "pr_auc": 0.2763,
+        "brier_score": 0.2763
+      },
+      "logistic_regression": {
+        "accuracy": 0.9043,
+        "precision": 0.8493,
+        "recall": 0.7944,
+        "f1_score": 0.8209,
+        "roc_auc": 0.9611,
+        "pr_auc": 0.9133,
+        "brier_score": 0.0692
+      }
+    }
+  }
+}

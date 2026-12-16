@@ -9,6 +9,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.database import engine
 from app.core.logging import configure_logging
+from app.services.prediction_service import ModelNotLoadedError, prediction_service
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,10 @@ async def lifespan(_: FastAPI):
     settings = get_settings()
     configure_logging("DEBUG" if settings.debug else "INFO")
     logger.info("Starting %s (%s)", settings.app_name, settings.app_env)
+    try:
+        prediction_service.load()
+    except ModelNotLoadedError:
+        logger.warning("ML prediction artifacts not found at startup; /predictions endpoints will return 503 until trained.")
     yield
     await engine.dispose()
     logger.info("Shutting down %s", settings.app_name)
