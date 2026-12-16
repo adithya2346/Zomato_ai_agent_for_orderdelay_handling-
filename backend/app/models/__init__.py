@@ -1,6 +1,7 @@
 from app.models.audit_log import AgentAuditLog
 from app.models.complaint import Complaint
 from app.models.escalation import Escalation
+from app.models.investigation import OrderInvestigation
 from app.models.notification import Notification
 from app.models.order import Order
 from app.models.policy import PolicyRule
@@ -16,6 +17,7 @@ __all__ = [
     "Escalation",
     "Notification",
     "Order",
+    "OrderInvestigation",
     "PolicyRule",
     "Resolution",
     "Restaurant",

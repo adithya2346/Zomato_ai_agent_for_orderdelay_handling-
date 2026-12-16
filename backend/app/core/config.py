@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     daily_refund_limit_inr: float = Field(default=5000.0, ge=0.0)
     max_per_order_refund_inr: float = Field(default=1000.0, ge=0.0)
 
+    llm_provider: str = Field(default="openai")
+    llm_model: str = Field(default="gpt-4o-mini")
+    llm_api_key: str = Field(default="")
+    openai_api_key: str = Field(default="")
+    llm_base_url: str = Field(default="")
+    llm_timeout_seconds: float = Field(default=15.0, gt=0.0)
+
 
 @lru_cache
 def get_settings() -> Settings:

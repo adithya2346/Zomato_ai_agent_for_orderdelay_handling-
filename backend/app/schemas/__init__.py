@@ -1,3 +1,4 @@
+from app.schemas.agent import InvestigateOrderRequest, OrderInvestigationRead
 from app.schemas.health import HealthResponse
 from app.schemas.order import OrderCreate, OrderRead, RiskPredictionRead
 from app.schemas.policy import PolicyRuleCreate, PolicyRuleRead, PolicyRuleUpdate
@@ -29,8 +30,10 @@ __all__ = [
     "ComplaintRead",
     "EscalationRead",
     "HealthResponse",
+    "InvestigateOrderRequest",
     "NotificationRead",
     "OrderCreate",
+    "OrderInvestigationRead",
     "OrderRead",
     "OrderRefundSummaryResponse",
     "PolicyEvaluateRequest",
