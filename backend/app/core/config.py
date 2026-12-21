@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=60, ge=1)
     refresh_token_expire_days: int = Field(default=7, ge=1)
 
+    # Initial operator provisioning (Phase 8.5). Credentials are read from the
+    # environment only; an empty value skips that account, and nothing is hardcoded.
+    seed_admin_email: str = Field(default="")
+    seed_admin_password: str = Field(default="")
+    seed_operations_email: str = Field(default="")
+    seed_operations_password: str = Field(default="")
+
 
 @lru_cache
 def get_settings() -> Settings:

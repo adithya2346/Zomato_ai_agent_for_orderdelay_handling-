@@ -5,9 +5,11 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging import configure_logging
-from app.models import PolicyRule, Restaurant, Rider
+from app.core.security import hash_password
+from app.models import PolicyRule, Restaurant, Rider, User
 
 logger = logging.getLogger(__name__)
 
@@ -194,9 +196,32 @@ DEFAULT_POLICY_RULES = [
 ]
 
 
+async def _seed_user(session: AsyncSession, email: str, password: str, role: str) -> int:
+    """Provision one operator account from environment-supplied credentials.
+
+    An empty email or password skips the account (nothing is hardcoded), and an
+    email that already exists is left untouched so re-seeding never silently
+    resets a password. Returns 1 when a new account was added, else 0.
+    """
+    email = email.strip()
+    if not email or not password:
+        return 0
+    if await session.scalar(select(User.id).where(User.email == email)) is not None:
+        return 0
+    session.add(
+        User(
+            email=email,
+            hashed_password=hash_password(password),
+            role=role,
+            is_active=True,
+        )
+    )
+    return 1
+
+
 async def seed_database(session: AsyncSession) -> dict[str, int]:
-    """Insert default restaurants, riders, and policy rules idempotently."""
-    inserted = {"restaurants": 0, "riders": 0, "policy_rules": 0}
+    """Insert default restaurants, riders, policy rules, and operator accounts."""
+    inserted = {"restaurants": 0, "riders": 0, "policy_rules": 0, "users": 0}
 
     for item in DEFAULT_RESTAURANTS:
         exists = await session.scalar(
@@ -222,6 +247,13 @@ async def seed_database(session: AsyncSession) -> dict[str, int]:
         elif existing_policy.gold_bonus_percent != item["gold_bonus_percent"]:
             existing_policy.gold_bonus_percent = item["gold_bonus_percent"]
             existing_policy.complaint_category = item["complaint_category"]
+
+    settings = get_settings()
+    for email, password, role in (
+        (settings.seed_admin_email, settings.seed_admin_password, "admin"),
+        (settings.seed_operations_email, settings.seed_operations_password, "operations"),
+    ):
+        inserted["users"] += await _seed_user(session, email, password, role)
 
     await session.commit()
     return inserted

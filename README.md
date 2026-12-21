@@ -66,6 +66,10 @@ Production-oriented food delivery risk intelligence and autonomous order-resolut
 | `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime in minutes |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Reserved refresh token lifetime (refresh flow not yet implemented) |
+| `SEED_ADMIN_EMAIL` | *(empty)* | Admin account email provisioned by `python -m app.db_seed` (empty skips) |
+| `SEED_ADMIN_PASSWORD` | *(empty)* | Admin account password (Argon2id-hashed on seed; never committed) |
+| `SEED_OPERATIONS_EMAIL` | *(empty)* | Operations account email provisioned by the seed script (empty skips) |
+| `SEED_OPERATIONS_PASSWORD` | *(empty)* | Operations account password (Argon2id-hashed on seed; never committed) |
 | `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | Frontend API base URL (configured in `frontend/.env.example`) |
 
 ---
@@ -173,7 +177,22 @@ the JWT `role` claim is never trusted for an access decision.
 | `require_operations` | Allows `operations` and `admin` (admin is a superset). |
 | `require_admin` | Allows `admin` only. |
 
-> Provisioning of accounts (initial admin) is handled in a later Phase 8 step.
+> Provisioning of accounts (initial admin) is handled by `python -m app.db_seed` — see below.
+
+### Provisioning Operator Accounts
+
+Accounts are created from environment-supplied credentials only; no password is ever
+hardcoded. Set the seed variables in your local `.env`, run the seed script, then clear
+the plaintext values. The seed is idempotent and never overwrites an existing email.
+
+```powershell
+cd backend
+# In .env: SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD, SEED_OPERATIONS_EMAIL, SEED_OPERATIONS_PASSWORD
+.venv\Scripts\python.exe -m app.db_seed
+```
+
+Passwords are stored as Argon2id hashes only. Under Docker Compose the backend runs this
+seed automatically on startup, so setting the variables in `.env` is enough.
 
 ---
 
