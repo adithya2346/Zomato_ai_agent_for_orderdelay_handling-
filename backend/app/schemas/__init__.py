@@ -1,4 +1,5 @@
 from app.schemas.agent import InvestigateOrderRequest, OrderInvestigationRead
+from app.schemas.auth import AccessToken, AuthenticatedUser, LoginRequest
 from app.schemas.health import HealthResponse
 from app.schemas.order import OrderCreate, OrderRead, RiskPredictionRead
 from app.schemas.policy import PolicyRuleCreate, PolicyRuleRead, PolicyRuleUpdate
@@ -25,12 +26,15 @@ from app.schemas.restaurant import RestaurantCreate, RestaurantRead
 from app.schemas.rider import RiderCreate, RiderRead
 
 __all__ = [
+    "AccessToken",
     "AgentAuditLogRead",
+    "AuthenticatedUser",
     "ComplaintCreate",
     "ComplaintRead",
     "EscalationRead",
     "HealthResponse",
     "InvestigateOrderRequest",
+    "LoginRequest",
     "NotificationRead",
     "OrderCreate",
     "OrderInvestigationRead",

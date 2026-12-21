@@ -62,7 +62,66 @@ Production-oriented food delivery risk intelligence and autonomous order-resolut
 | `LLM_MODEL` | `gpt-4o-mini` | LLM model identifier |
 | `LLM_API_KEY` | *(empty)* | Optional API key; empty triggers deterministic fallback |
 | `LLM_TIMEOUT_SECONDS` | `15.0` | HTTP timeout for external LLM requests |
+| `JWT_SECRET_KEY` | *(empty)* | **Required** signing key for JWT access tokens. Empty disables token issuance (login returns 500). |
+| `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Access token lifetime in minutes |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Reserved refresh token lifetime (refresh flow not yet implemented) |
 | `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | Frontend API base URL (configured in `frontend/.env.example`) |
+
+---
+
+## Authentication (JWT)
+
+Phase 8 introduces JWT bearer authentication backed by Argon2id password hashing.
+
+### Configuration
+
+Set a strong, private `JWT_SECRET_KEY` (at least 32 random bytes) before starting the
+backend. If it is empty, token issuance and verification fail fast and the auth
+endpoints return `500 Authentication is not configured` — no empty or hardcoded secret
+is ever used.
+
+```powershell
+# Generate a suitable secret and add it to your .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+### Endpoints
+
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/login` | Public | Exchange email + password for a signed access token |
+| `GET` | `/api/v1/auth/me` | Bearer | Return the authenticated user's public profile |
+
+#### `POST /api/v1/auth/login`
+
+Request:
+```json
+{ "email": "ops@example.com", "password": "your-password" }
+```
+Response `200`:
+```json
+{ "access_token": "eyJhbGci...", "token_type": "bearer", "expires_in": 3600 }
+```
+Errors: `401` for an unknown email or wrong password, `403` for an inactive account,
+`422` for an invalid payload, `500` when `JWT_SECRET_KEY` is not configured.
+
+#### `GET /api/v1/auth/me`
+
+Send the token as a bearer credential:
+```powershell
+curl.exe -H "Authorization: Bearer <access_token>" http://localhost:8000/api/v1/auth/me
+```
+Response `200`:
+```json
+{ "id": "…uuid…", "email": "ops@example.com", "role": "operations", "is_active": true, "created_at": "2026-01-01T00:00:00Z" }
+```
+Errors: `401` when the `Authorization` header is missing or the token is invalid/expired,
+`403` when the account has been deactivated since the token was issued. Password hashes
+are never included in any response.
+
+> Provisioning of accounts (initial admin) and role-based endpoint protection are handled
+> in later Phase 8 steps.
 
 ---
 
