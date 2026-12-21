@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user, require_operations
 from app.api.queries import latest_prediction_lateral
+from app.core.concurrency import run_in_inference_pool
 from app.core.database import get_db
 from app.models import (
     AgentAuditLog,
@@ -502,7 +503,7 @@ async def simulate_orders(
                 is_peak_hour=1 if now.hour in {12, 13, 14, 19, 20, 21, 22} else 0,
                 promised_time_mins=promised,
             )
-            scored = prediction_service.score(score_req)
+            scored = await run_in_inference_pool(prediction_service.score, score_req)
             pred_delay = scored.predicted_delay_minutes
             breach_prob = scored.sla_breach_probability
             risk_tier = scored.risk_tier

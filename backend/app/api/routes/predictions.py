@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.dependencies import require_authenticated_user
+from app.core.concurrency import run_in_inference_pool
 from app.schemas.prediction import (
     PredictionMetricsResponse,
     PredictionScoreRequest,
@@ -18,9 +19,13 @@ router = APIRouter(prefix="/predictions", tags=["Predictions"])
     dependencies=[Depends(require_authenticated_user)],
 )
 async def score_order_risk(payload: PredictionScoreRequest) -> PredictionScoreResponse:
-    """Score pre-delivery order telemetry using the trained PyTorch model."""
+    """Score pre-delivery order telemetry using the trained PyTorch model.
+
+    Inference is CPU-bound, so it runs in a bounded worker thread to keep the event
+    loop responsive (Phase 9.8).
+    """
     try:
-        return prediction_service.score(payload)
+        return await run_in_inference_pool(prediction_service.score, payload)
     except ModelNotLoadedError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.concurrency import run_in_inference_pool
 from app.models.audit_log import AgentAuditLog
 from app.models.complaint import Complaint
 from app.models.investigation import OrderInvestigation
@@ -100,7 +101,7 @@ async def run_order_investigation(
                 is_peak_hour=1 if now.hour in {12, 13, 14, 19, 20, 21, 22} else 0,
                 promised_time_mins=order.promised_time_mins,
             )
-            scored = prediction_service.score(req)
+            scored = await run_in_inference_pool(prediction_service.score, req)
             ml_data = {
                 "predicted_delay_mins": scored.predicted_delay_minutes,
                 "sla_breach_prob": scored.sla_breach_probability,

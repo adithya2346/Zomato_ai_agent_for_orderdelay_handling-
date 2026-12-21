@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
+from app.core.concurrency import shutdown_inference_executor
 from app.core.config import get_settings
 from app.core.database import engine
 from app.core.logging import configure_logging
@@ -25,6 +26,7 @@ async def lifespan(_: FastAPI):
     except ModelNotLoadedError:
         logger.warning("ML prediction artifacts not found at startup; /predictions endpoints will return 503 until trained.")
     yield
+    shutdown_inference_executor()
     await engine.dispose()
     logger.info("Shutting down %s", settings.app_name)
 

@@ -25,7 +25,19 @@ class Settings(BaseSettings):
 
     db_pool_size: int = Field(default=10, ge=1, le=100)
     db_max_overflow: int = Field(default=20, ge=0, le=100)
+    # Phase 9.8: hard ceilings so a saturated pool or a runaway query fails fast
+    # instead of pinning a connection (Phase 9.6 traced the worst tail latency to
+    # connection starvation under load).
+    db_pool_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
+    db_pool_recycle_seconds: int = Field(default=1800, ge=-1, le=86400)
+    db_statement_timeout_ms: int = Field(default=30000, ge=0, le=600000)
+    db_idle_tx_timeout_ms: int = Field(default=60000, ge=0, le=600000)
     db_echo: bool = Field(default=False)
+
+    # Phase 9.8: bounded worker pool for CPU-bound PyTorch inference. Keeps the
+    # async event loop free while capping simultaneous inference calls so CPUs are
+    # not oversubscribed.
+    ml_inference_max_workers: int = Field(default=2, ge=1, le=32)
 
     daily_refund_limit_inr: float = Field(default=5000.0, ge=0.0)
     max_per_order_refund_inr: float = Field(default=1000.0, ge=0.0)

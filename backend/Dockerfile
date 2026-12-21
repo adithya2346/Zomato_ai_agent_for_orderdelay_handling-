@@ -26,4 +26,8 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "alembic upgrade head && python -m app.db_seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# WEB_CONCURRENCY controls the number of Uvicorn worker processes. Each worker
+# holds its own asyncpg connection pool, so keep:
+#   WEB_CONCURRENCY * (DB_POOL_SIZE + DB_MAX_OVERFLOW) < PostgreSQL max_connections
+# (default: 1 worker -> 10 + 20 = 30 connections).
+CMD ["sh", "-c", "alembic upgrade head && python -m app.db_seed && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${WEB_CONCURRENCY:-1} --timeout-keep-alive 30"]
