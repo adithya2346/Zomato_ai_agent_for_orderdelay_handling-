@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import Numeric, cast, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user, require_operations
@@ -35,6 +35,39 @@ class SimulateOrdersRequest(BaseModel):
     high_risk_bias: bool = False
 
 
+def _latest_prediction_subquery():
+    """One row per order: the most recent risk prediction (Phase 9.4).
+
+    Keeps only row_number() == 1 per order_id so the order list can join to the
+    latest ML tier/delay inline instead of loading every prediction into Python.
+    """
+    ranked = (
+        select(
+            RiskPrediction.order_id.label("order_id"),
+            RiskPrediction.risk_tier.label("risk_tier"),
+            RiskPrediction.predicted_delay_mins.label("predicted_delay_mins"),
+            RiskPrediction.sla_breach_prob.label("sla_breach_prob"),
+            func.row_number()
+            .over(
+                partition_by=RiskPrediction.order_id,
+                order_by=(RiskPrediction.created_at.desc(), RiskPrediction.id.desc()),
+            )
+            .label("rn"),
+        )
+        .subquery()
+    )
+    return (
+        select(
+            ranked.c.order_id,
+            ranked.c.risk_tier,
+            ranked.c.predicted_delay_mins,
+            ranked.c.sla_breach_prob,
+        )
+        .where(ranked.c.rn == 1)
+        .subquery()
+    )
+
+
 @router.get(
     "",
     summary="List orders with pagination, search, filters, and latest ML risk",
@@ -50,89 +83,118 @@ async def list_orders(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=100),
 ) -> dict[str, Any]:
-    orders = list((await db.scalars(select(Order).order_by(Order.created_at.desc()))).all())
-    restaurants = {r.id: r for r in (await db.scalars(select(Restaurant))).all()}
-    riders = {r.id: r for r in (await db.scalars(select(Rider))).all()}
+    latest_pred = _latest_prediction_subquery()
 
-    preds_all = list(
-        (await db.scalars(select(RiskPrediction).order_by(RiskPrediction.created_at.desc()))).all()
-    )
-    latest_pred_by_order: dict[int, RiskPrediction] = {}
-    for p in preds_all:
-        if p.order_id not in latest_pred_by_order:
-            latest_pred_by_order[p.order_id] = p
+    # Default to "low" / 0.0 when an order has no prediction yet (mirrors the
+    # previous Python fallbacks).
+    pred_delay = func.coalesce(latest_pred.c.predicted_delay_mins, 0.0)
+    breach_prob = func.coalesce(latest_pred.c.sla_breach_prob, 0.0)
+    risk_tier_expr = func.coalesce(latest_pred.c.risk_tier, literal("low"))
 
-    res_by_order = {
-        r.order_id: r for r in (await db.scalars(select(Resolution))).all()
-    }
-
-    items: list[dict[str, Any]] = []
-    for o in orders:
-        rest = restaurants.get(o.restaurant_id)
-        rider = riders.get(o.rider_id) if o.rider_id else None
-        pred = latest_pred_by_order.get(o.id)
-        res = res_by_order.get(o.id)
-
-        tier = pred.risk_tier if pred else "low"
-        pred_delay = pred.predicted_delay_mins if pred else 0.0
-        breach_prob = pred.sla_breach_prob if pred else 0.0
-
-        if order_status and o.status != order_status:
-            continue
-        if risk_tier and tier != risk_tier:
-            continue
-        if search:
-            q = search.lower()
-            haystack = " ".join(
-                [
-                    o.order_code,
-                    o.customer_id,
-                    rest.name if rest else "",
-                    rider.name if rider else "",
-                ]
-            ).lower()
-            if q not in haystack:
-                continue
-
-        items.append(
-            {
-                "id": o.id,
-                "order_code": o.order_code,
-                "customer_id": o.customer_id,
-                "customer_membership_tier": o.customer_membership_tier,
-                "is_gold_member": o.is_gold_member,
-                "restaurant_id": o.restaurant_id,
-                "restaurant_name": rest.name if rest else "Unknown",
-                "rider_id": o.rider_id,
-                "rider_name": rider.name if rider else "Unassigned",
-                "order_total": float(o.order_total),
-                "item_count": o.item_count,
-                "distance_km": o.distance_km,
-                "traffic_level": o.traffic_level,
-                "weather_condition": o.weather_condition,
-                "promised_time_mins": o.promised_time_mins,
-                "elapsed_mins": o.elapsed_mins,
-                "status": o.status,
-                "predicted_delay_mins": round(pred_delay, 2),
-                "sla_breach_prob": round(breach_prob, 4),
-                "risk_tier": tier,
-                "resolution_status": res.status if res else None,
-                "created_at": o.created_at.isoformat(),
-            }
+    base = (
+        select(
+            Order.id.label("id"),
+            Order.order_code,
+            Order.customer_id,
+            Order.customer_membership_tier,
+            Order.is_gold_member,
+            Order.restaurant_id,
+            Restaurant.name.label("restaurant_name"),
+            Order.rider_id,
+            Rider.name.label("rider_name"),
+            Order.order_total,
+            Order.item_count,
+            Order.distance_km,
+            Order.traffic_level,
+            Order.weather_condition,
+            Order.promised_time_mins,
+            Order.elapsed_mins,
+            Order.status,
+            Order.created_at,
+            pred_delay.label("predicted_delay_mins"),
+            breach_prob.label("sla_breach_prob"),
+            risk_tier_expr.label("risk_tier"),
+            Resolution.status.label("resolution_status"),
         )
+        .select_from(Order)
+        .outerjoin(Restaurant, Restaurant.id == Order.restaurant_id)
+        .outerjoin(Rider, Rider.id == Order.rider_id)
+        .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+        .outerjoin(Resolution, Resolution.order_id == Order.id)
+    )
 
-    reverse = sort_dir.lower() != "asc"
-    if sort_by in {"predicted_delay_mins", "sla_breach_prob", "order_total", "elapsed_mins", "id"}:
-        items.sort(key=lambda x: x[sort_by], reverse=reverse)
-    else:
-        items.sort(key=lambda x: x["created_at"], reverse=reverse)
+    # --- Filters pushed entirely into SQL ---
+    if order_status:
+        base = base.where(Order.status == order_status)
+    if risk_tier:
+        base = base.where(risk_tier_expr == risk_tier)
+    if search:
+        q = search.lower()
+        # Escape LIKE metacharacters so the search behaves as a literal substring.
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        haystack = func.concat_ws(
+            " ",
+            Order.order_code,
+            Order.customer_id,
+            func.coalesce(Restaurant.name, ""),
+            func.coalesce(Rider.name, ""),
+        )
+        base = base.where(func.lower(haystack).like(f"%{escaped}%", escape="\\"))
 
-    total = len(items)
-    start = (page - 1) * page_size
-    paged = items[start : start + page_size]
+    # --- Total count computed in SQL (no full-table materialization) ---
+    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
+
+    # --- Sorting pushed into SQL (stable tiebreak mirrors the old Python sort) ---
+    sort_columns = {
+        "predicted_delay_mins": func.round(cast(pred_delay, Numeric), 2),
+        "sla_breach_prob": func.round(cast(breach_prob, Numeric), 4),
+        "order_total": Order.order_total,
+        "elapsed_mins": Order.elapsed_mins,
+        "id": Order.id,
+    }
+    sort_expr = sort_columns.get(sort_by, Order.created_at)
+    primary = sort_expr.asc() if sort_dir.lower() == "asc" else sort_expr.desc()
+
+    # --- Pagination pushed into SQL (LIMIT/OFFSET) ---
+    offset = (page - 1) * page_size
+    rows = (
+        await db.execute(
+            base.order_by(primary, Order.created_at.desc()).limit(page_size).offset(offset)
+        )
+    ).all()
+
+    items = [
+        {
+            "id": row.id,
+            "order_code": row.order_code,
+            "customer_id": row.customer_id,
+            "customer_membership_tier": row.customer_membership_tier,
+            "is_gold_member": row.is_gold_member,
+            "restaurant_id": row.restaurant_id,
+            "restaurant_name": row.restaurant_name
+            if row.restaurant_name is not None
+            else "Unknown",
+            "rider_id": row.rider_id,
+            "rider_name": row.rider_name if row.rider_name is not None else "Unassigned",
+            "order_total": float(row.order_total),
+            "item_count": row.item_count,
+            "distance_km": row.distance_km,
+            "traffic_level": row.traffic_level,
+            "weather_condition": row.weather_condition,
+            "promised_time_mins": row.promised_time_mins,
+            "elapsed_mins": row.elapsed_mins,
+            "status": row.status,
+            "predicted_delay_mins": round(row.predicted_delay_mins, 2),
+            "sla_breach_prob": round(row.sla_breach_prob, 4),
+            "risk_tier": row.risk_tier,
+            "resolution_status": row.resolution_status,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]
 
     return {
-        "items": paged,
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
