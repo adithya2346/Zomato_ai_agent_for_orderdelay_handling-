@@ -5,24 +5,39 @@ import {
   Activity,
   BarChart3,
   Bot,
+  LogOut,
   Menu,
   Moon,
   PackageSearch,
+  Settings,
   ShieldCheck,
   Sun,
   X,
 } from "lucide-react";
 import { orderPulseApi } from "../../api/client";
+import { useAuth } from "../../auth/AuthContext";
+import type { UserRole } from "../../types/api";
 
-const NAV_ITEMS = [
-  { to: "/", label: "Overview", icon: Activity },
-  { to: "/orders", label: "Live Orders", icon: PackageSearch },
-  { to: "/investigations", label: "AI Agent Console", icon: Bot },
-  { to: "/resolutions", label: "Resolutions & Alerts", icon: ShieldCheck },
-  { to: "/analytics", label: "Analytics & ML", icon: BarChart3 },
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof Activity;
+  roles: readonly UserRole[];
+}
+
+const ALL_ROLES: readonly UserRole[] = ["admin", "operations"];
+
+const NAV_ITEMS: NavItem[] = [
+  { to: "/", label: "Overview", icon: Activity, roles: ALL_ROLES },
+  { to: "/orders", label: "Live Orders", icon: PackageSearch, roles: ALL_ROLES },
+  { to: "/investigations", label: "AI Agent Console", icon: Bot, roles: ALL_ROLES },
+  { to: "/resolutions", label: "Resolutions & Alerts", icon: ShieldCheck, roles: ALL_ROLES },
+  { to: "/analytics", label: "Analytics & ML", icon: BarChart3, roles: ALL_ROLES },
+  { to: "/admin", label: "Administration", icon: Settings, roles: ["admin"] },
 ];
 
 export function AppLayout() {
+  const { user, logout } = useAuth();
   const [dark, setDark] = useState(() => localStorage.getItem("op_theme") === "dark");
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -40,9 +55,13 @@ export function AppLayout() {
 
   const isHealthy = healthQuery.data?.status === "healthy";
 
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    user ? item.roles.includes(user.role) : false
+  );
+
   const navContent = (
     <nav className="flex flex-col gap-1 p-3">
-      {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+      {visibleNavItems.map(({ to, label, icon: Icon }) => (
         <NavLink
           key={to}
           to={to}
@@ -100,7 +119,7 @@ export function AppLayout() {
               {navContent}
             </div>
 
-            <div className="border-t border-slate-200 p-4 dark:border-slate-800">
+            <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-500 dark:text-slate-400">API Status</span>
                 <span
@@ -116,6 +135,25 @@ export function AppLayout() {
                   {isHealthy ? "Connected" : "Checking"}
                 </span>
               </div>
+
+              {user && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 p-2.5 dark:bg-slate-800/60">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold">{user.email}</div>
+                    <span className="mt-0.5 inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+                      {user.role}
+                    </span>
+                  </div>
+                  <button
+                    onClick={logout}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="shrink-0 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </aside>
@@ -136,14 +174,29 @@ export function AppLayout() {
               </h1>
             </div>
 
-            <button
-              onClick={() => setDark((d) => !d)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-              aria-label="Toggle theme"
-            >
-              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span>{dark ? "Light" : "Dark"}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {user && (
+                <span className="hidden text-xs text-slate-500 dark:text-slate-400 sm:inline">
+                  {user.email}
+                </span>
+              )}
+              <button
+                onClick={() => setDark((d) => !d)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                aria-label="Toggle theme"
+              >
+                {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                <span>{dark ? "Light" : "Dark"}</span>
+              </button>
+              <button
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+                className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
           </header>
 
           <main className="mx-auto w-full max-w-7xl flex-1 p-4 lg:p-8">

@@ -1,5 +1,21 @@
 export type RiskTier = "low" | "medium" | "high" | "critical";
 
+export type UserRole = "admin" | "operations";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  role: UserRole;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
 export interface DashboardSummary {
   kpis: {
     total_orders: number;

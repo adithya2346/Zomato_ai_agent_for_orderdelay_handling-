@@ -1,8 +1,11 @@
 import axios from "axios";
+import { clearToken, getToken } from "../auth/tokenStore";
 import type {
+  AuthUser,
   DashboardSummary,
   EscalationItem,
   InvestigationItem,
+  LoginResponse,
   ModelMetricsResponse,
   OrderDetailResponse,
   OrderListResponse,
@@ -13,6 +16,9 @@ import type {
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000/api/v1";
 
+/** Emitted when a protected request is rejected with 401 so auth state can reset. */
+export const AUTH_EXPIRED_EVENT = "op:auth-expired";
+
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 20000,
@@ -20,6 +26,33 @@ export const apiClient = axios.create({
     "Content-Type": "application/json",
   },
 });
+
+// Attach the bearer token to every outgoing request (never logged).
+apiClient.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) {
+    config.headers.set("Authorization", `Bearer ${token}`);
+  }
+  return config;
+});
+
+// A 401 on a protected request means the token is missing, expired, or revoked:
+// drop the client-side copy and let the auth layer redirect to the login page.
+// The login request itself is exempt so bad credentials surface as a form error.
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (axios.isAxiosError(error)) {
+      const url = error.config?.url ?? "";
+      const isLoginRequest = url.includes("/auth/login");
+      if (error.response?.status === 401 && !isLoginRequest) {
+        clearToken();
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 export function extractApiError(err: unknown): string {
   if (axios.isAxiosError(err)) {
@@ -31,6 +64,41 @@ export function extractApiError(err: unknown): string {
 }
 
 export const orderPulseApi = {
+  login: async (email: string, password: string) => {
+    const { data } = await apiClient.post<LoginResponse>("/auth/login", {
+      email,
+      password,
+    });
+    return data;
+  },
+
+  getCurrentUser: async () => {
+    const { data } = await apiClient.get<AuthUser>("/auth/me");
+    return data;
+  },
+
+  updatePolicy: async (
+    policyId: number,
+    payload: Partial<
+      Pick<
+        PolicyRuleItem,
+        | "description"
+        | "complaint_category"
+        | "min_delay_mins"
+        | "refund_percent"
+        | "gold_bonus_percent"
+        | "max_refund_amount"
+        | "auto_approve_limit"
+        | "require_escalation_above"
+        | "max_customer_refunds_30d"
+        | "is_active"
+      >
+    >
+  ) => {
+    const { data } = await apiClient.put<PolicyRuleItem>(`/policies/${policyId}`, payload);
+    return data;
+  },
+
   getHealth: async () => {
     const { data } = await apiClient.get<{ status: string; database: string }>("/health");
     return data;

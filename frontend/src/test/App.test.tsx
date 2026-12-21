@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App";
 import { orderPulseApi } from "../api/client";
+import { AuthProvider } from "../auth/AuthContext";
+import { clearToken, setToken } from "../auth/tokenStore";
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/client")>();
@@ -12,6 +14,13 @@ vi.mock("../api/client", async (importOriginal) => {
     orderPulseApi: {
       ...actual.orderPulseApi,
       getHealth: vi.fn().mockResolvedValue({ status: "healthy", database: "connected" }),
+      getCurrentUser: vi.fn().mockResolvedValue({
+        id: "11111111-1111-1111-1111-111111111111",
+        email: "admin@example.com",
+        role: "admin",
+        is_active: true,
+        created_at: new Date().toISOString(),
+      }),
       getDashboardSummary: vi.fn().mockResolvedValue({
         kpis: {
           total_orders: 12,
@@ -49,16 +58,28 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
+function renderApp(initialPath = "/") {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  clearToken();
+  // Seed a token so the protected route subtree hydrates into a session.
+  setToken("test-token");
+});
+
 describe("OrderPulse Frontend", () => {
   it("renders dashboard KPIs and recent order activity from API", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <MemoryRouter initialEntries={["/"]}>
-          <AppRoutes />
-        </MemoryRouter>
-      </QueryClientProvider>
-    );
+    renderApp("/");
 
     await waitFor(() => {
       expect(screen.getByText("Operations Overview")).toBeInTheDocument();
@@ -66,5 +87,6 @@ describe("OrderPulse Frontend", () => {
       expect(screen.getByText("₹300")).toBeInTheDocument();
     });
     expect(orderPulseApi.getDashboardSummary).toHaveBeenCalled();
+    expect(orderPulseApi.getCurrentUser).toHaveBeenCalled();
   });
 });
