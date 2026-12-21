@@ -6,9 +6,16 @@ exercise those endpoints predate authentication, so ``auth_override`` swaps the
 drive the auth layer directly (e.g. RBAC negative tests) must NOT request it.
 """
 
+import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+
+# Phase 9.9: the hardening rate limiter keys on the client host, and every request
+# from the in-process ASGI test transport shares one synthetic host. Leaving it on
+# would throttle unrelated tests, so it is disabled here. The rate-limiter logic is
+# covered directly by ``test_api_hardening.py`` with explicit, low limits.
+os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 
 import pytest
 

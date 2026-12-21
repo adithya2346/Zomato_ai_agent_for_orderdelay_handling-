@@ -18,6 +18,17 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False)
     api_v1_prefix: str = Field(default="/api/v1")
 
+    # Phase 9.9: API hardening / observability. Origins are a comma-separated list so
+    # they can be supplied as a plain env var (set the deployed frontend URL in prod).
+    cors_allow_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173"
+    )
+    max_request_body_bytes: int = Field(default=1_000_000, ge=0)
+    rate_limit_enabled: bool = Field(default=True)
+    rate_limit_per_minute: int = Field(default=6000, ge=1)
+    auth_rate_limit_per_minute: int = Field(default=20, ge=1)
+    request_id_header: str = Field(default="X-Request-ID")
+
     database_url: str = Field(
         ...,
         description="Async SQLAlchemy connection string (postgresql+asyncpg://...)",

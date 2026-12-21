@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user, require_operations
@@ -31,7 +31,18 @@ class EscalationDecisionRequest(BaseModel):
 async def list_escalations(
     db: DbSession,
     decision: str | None = Query(default=None),
+    search: str | None = Query(default=None, description="Case-insensitive order code search"),
+    sort_by: str = Query(default="created_at"),
+    sort_dir: str = Query(default="desc"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
 ) -> list[dict[str, Any]]:
+    """Return escalations with filtering, sorting, and pagination pushed into SQL.
+
+    The response stays a plain array (matching the frontend contract) but is now
+    bounded and index-friendly: the previous implementation materialised every
+    escalation row for every request.
+    """
     stmt = (
         select(
             Escalation,
@@ -42,11 +53,30 @@ async def list_escalations(
         )
         .outerjoin(Order, Order.id == Escalation.order_id)
         .outerjoin(Resolution, Resolution.id == Escalation.resolution_id)
-        .order_by(Escalation.created_at.desc())
     )
+
     if decision:
         stmt = stmt.where(Escalation.decision == decision)
-    rows = (await db.execute(stmt)).all()
+    if search:
+        escaped = search.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(
+            func.lower(func.coalesce(Order.order_code, "")).like(f"%{escaped}%", escape="\\")
+        )
+
+    sort_columns = {
+        "created_at": Escalation.created_at,
+        "order_total": Order.order_total,
+        "refund_amount": Resolution.refund_amount,
+        "id": Escalation.id,
+    }
+    sort_expr = sort_columns.get(sort_by, Escalation.created_at)
+    primary = sort_expr.asc() if sort_dir.lower() == "asc" else sort_expr.desc()
+
+    rows = (
+        await db.execute(
+            stmt.order_by(primary, Escalation.id.desc()).limit(limit).offset(offset)
+        )
+    ).all()
 
     return [
         {
