@@ -401,6 +401,57 @@ async def test_combined_filter_sort_and_pagination() -> None:
 
 
 @pytest.mark.asyncio
+async def test_multiple_predictions_do_not_duplicate_rows() -> None:
+    """Phase 9.7: the latest-prediction LATERAL join must yield exactly one row/order.
+
+    An order with several historical predictions must still appear once, and the
+    SQL ``total`` must equal the number of distinct orders (the count query does not
+    join the prediction table at all).
+    """
+    token = _new_token()
+    restaurant_id, rider_id = await _provision(token)
+    try:
+        o1 = await _add_order(restaurant_id, rider_id, token, 1)
+        o2 = await _add_order(restaurant_id, rider_id, token, 2)
+        # Three predictions for o1 (newest wins) and two for o2.
+        for i in range(3):
+            await _add_prediction(
+                o1,
+                tier="medium",
+                delay=10.0 + i,
+                prob=0.3,
+                created_at=BASE_TIME + timedelta(minutes=i),
+            )
+        for i in range(2):
+            await _add_prediction(
+                o2,
+                tier="high",
+                delay=20.0 + i,
+                prob=0.6,
+                created_at=BASE_TIME + timedelta(minutes=i),
+            )
+
+        async with _make_client() as client:
+            body = (await client.get(
+                ENDPOINT, params={"search": token, "page_size": 50}
+            )).json()
+
+        assert body["total"] == 2
+        assert len(body["items"]) == 2
+        ids = [i["id"] for i in body["items"]]
+        assert sorted(ids) == sorted([o1, o2])
+        assert len(set(ids)) == len(ids)  # no duplicates
+        # The newest prediction per order drives the reported values.
+        by_id = {i["id"]: i for i in body["items"]}
+        assert by_id[o1]["risk_tier"] == "medium"
+        assert by_id[o1]["predicted_delay_mins"] == 12.0  # newest of 10,11,12
+        assert by_id[o2]["risk_tier"] == "high"
+        assert by_id[o2]["predicted_delay_mins"] == 21.0  # newest of 20,21
+    finally:
+        await _teardown(restaurant_id, rider_id)
+
+
+@pytest.mark.asyncio
 async def test_default_and_unknown_sort_fall_back_to_created_at_desc() -> None:
     token = _new_token()
     restaurant_id, rider_id = await _provision(token)

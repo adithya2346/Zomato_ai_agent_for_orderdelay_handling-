@@ -6,10 +6,11 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Numeric, cast, func, literal, select
+from sqlalchemy import Numeric, cast, func, literal, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user, require_operations
+from app.api.queries import latest_prediction_lateral
 from app.core.database import get_db
 from app.models import (
     AgentAuditLog,
@@ -35,36 +36,36 @@ class SimulateOrdersRequest(BaseModel):
     high_risk_bias: bool = False
 
 
-def _latest_prediction_subquery():
-    """One row per order: the most recent risk prediction (Phase 9.4).
+def _search_clause(search: str):
+    """Case-insensitive literal substring predicate over code/customer/restaurant/rider.
 
-    Keeps only row_number() == 1 per order_id so the order list can join to the
-    latest ML tier/delay inline instead of loading every prediction into Python.
+    LIKE metacharacters are escaped so the search behaves as a literal substring. The
+    caller must ensure ``Restaurant`` and ``Rider`` are joined whenever this is used.
     """
-    ranked = (
-        select(
-            RiskPrediction.order_id.label("order_id"),
-            RiskPrediction.risk_tier.label("risk_tier"),
-            RiskPrediction.predicted_delay_mins.label("predicted_delay_mins"),
-            RiskPrediction.sla_breach_prob.label("sla_breach_prob"),
-            func.row_number()
-            .over(
-                partition_by=RiskPrediction.order_id,
-                order_by=(RiskPrediction.created_at.desc(), RiskPrediction.id.desc()),
-            )
-            .label("rn"),
-        )
-        .subquery()
+    q = search.lower()
+    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    haystack = func.concat_ws(
+        " ",
+        Order.order_code,
+        Order.customer_id,
+        func.coalesce(Restaurant.name, ""),
+        func.coalesce(Rider.name, ""),
     )
+    return func.lower(haystack).like(f"%{escaped}%", escape="\\")
+
+
+def _latest_prediction_scalar():
+    """Correlated scalar returning the latest risk tier for the current order.
+
+    Used by the count query so ``risk_tier`` filtering does not require the full
+    prediction join; defaults the missing tier to ``"low"`` at the call site.
+    """
     return (
-        select(
-            ranked.c.order_id,
-            ranked.c.risk_tier,
-            ranked.c.predicted_delay_mins,
-            ranked.c.sla_breach_prob,
-        )
-        .where(ranked.c.rn == 1)
-        .subquery()
+        select(RiskPrediction.risk_tier)
+        .where(RiskPrediction.order_id == Order.id)
+        .order_by(RiskPrediction.created_at.desc(), RiskPrediction.id.desc())
+        .limit(1)
+        .scalar_subquery()
     )
 
 
@@ -83,7 +84,7 @@ async def list_orders(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=15, ge=1, le=100),
 ) -> dict[str, Any]:
-    latest_pred = _latest_prediction_subquery()
+    latest_pred = latest_prediction_lateral()
 
     # Default to "low" / 0.0 when an order has no prediction yet (mirrors the
     # previous Python fallbacks).
@@ -119,30 +120,39 @@ async def list_orders(
         .select_from(Order)
         .outerjoin(Restaurant, Restaurant.id == Order.restaurant_id)
         .outerjoin(Rider, Rider.id == Order.rider_id)
-        .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+        .outerjoin(latest_pred, true())
         .outerjoin(Resolution, Resolution.order_id == Order.id)
     )
 
     # --- Filters pushed entirely into SQL ---
+    filters = []
     if order_status:
-        base = base.where(Order.status == order_status)
+        filters.append(Order.status == order_status)
     if risk_tier:
-        base = base.where(risk_tier_expr == risk_tier)
+        filters.append(risk_tier_expr == risk_tier)
     if search:
-        q = search.lower()
-        # Escape LIKE metacharacters so the search behaves as a literal substring.
-        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        haystack = func.concat_ws(
-            " ",
-            Order.order_code,
-            Order.customer_id,
-            func.coalesce(Restaurant.name, ""),
-            func.coalesce(Rider.name, ""),
-        )
-        base = base.where(func.lower(haystack).like(f"%{escaped}%", escape="\\"))
+        filters.append(_search_clause(search))
+    if filters:
+        base = base.where(*filters)
 
-    # --- Total count computed in SQL (no full-table materialization) ---
-    total = await db.scalar(select(func.count()).select_from(base.subquery())) or 0
+    # --- Total count computed in SQL over orders only ---
+    # The restaurant/rider/latest-prediction/resolution joins are all one-to-one, so
+    # they cannot change the row count; the count therefore joins only what its own
+    # filters reference (avoiding the O(rows) prediction join entirely).
+    count_stmt = select(func.count()).select_from(Order)
+    if search:
+        count_stmt = count_stmt.outerjoin(
+            Restaurant, Restaurant.id == Order.restaurant_id
+        ).outerjoin(Rider, Rider.id == Order.rider_id)
+    if order_status:
+        count_stmt = count_stmt.where(Order.status == order_status)
+    if risk_tier:
+        count_stmt = count_stmt.where(
+            func.coalesce(_latest_prediction_scalar(), literal("low")) == risk_tier
+        )
+    if search:
+        count_stmt = count_stmt.where(_search_clause(search))
+    total = await db.scalar(count_stmt) or 0
 
     # --- Sorting pushed into SQL (stable tiebreak mirrors the old Python sort) ---
     sort_columns = {

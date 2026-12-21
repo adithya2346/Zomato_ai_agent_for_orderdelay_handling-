@@ -1,10 +1,11 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import case, func, literal, or_, select
+from sqlalchemy import case, func, literal, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user
+from app.api.queries import latest_prediction_distinct_on, latest_prediction_lateral
 from app.core.database import get_db
 from app.models import (
     Escalation,
@@ -15,7 +16,6 @@ from app.models import (
     Restaurant,
     Rider,
     RiderAlert,
-    RiskPrediction,
 )
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard & Analytics"])
@@ -26,50 +26,38 @@ RISK_TIERS = ("low", "medium", "high", "critical")
 DELAY_BUCKETS = ("On Time", "1-10m", "10-20m", "20-35m", "35m+")
 
 
-def _latest_prediction_subquery():
-    """One row per order: the most recent risk prediction (Phase 9.3).
-
-    Replaces the previous "load every prediction, keep the first per order in
-    Python" pattern with a single index-backed window-function subquery that
-    keeps only row_number() == 1 per order_id.
-    """
-    ranked = (
-        select(
-            RiskPrediction.order_id.label("order_id"),
-            RiskPrediction.risk_tier.label("risk_tier"),
-            RiskPrediction.predicted_delay_mins.label("predicted_delay_mins"),
-            RiskPrediction.sla_breach_prob.label("sla_breach_prob"),
-            func.row_number()
-            .over(
-                partition_by=RiskPrediction.order_id,
-                order_by=(RiskPrediction.created_at.desc(), RiskPrediction.id.desc()),
-            )
-            .label("rn"),
-        )
-        .subquery()
-    )
-    return (
-        select(
-            ranked.c.order_id,
-            ranked.c.risk_tier,
-            ranked.c.predicted_delay_mins,
-            ranked.c.sla_breach_prob,
-        )
-        .where(ranked.c.rn == 1)
-        .subquery()
-    )
-
-
 @router.get(
     "/summary",
     summary="Get live KPIs, distributions, and analytics from PostgreSQL",
     dependencies=[Depends(require_authenticated_user)],
 )
 async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
-    latest_pred = _latest_prediction_subquery()
-
-    # --- KPIs: computed in SQL as bounded aggregates (no full-table loads) ---
-    kpi_row = (
+    # --- KPIs + risk/delay distributions in ONE index-backed pass ---------------
+    # A single DISTINCT ON subquery resolves the latest prediction per order; the KPI
+    # counts and every risk-tier / delay-bucket tally are then conditional aggregates
+    # over one ordered scan, replacing four separate window-function queries.
+    latest_pred = latest_prediction_distinct_on()
+    tier_expr = func.coalesce(latest_pred.c.risk_tier, literal("low"))
+    delay_expr = func.coalesce(
+        latest_pred.c.predicted_delay_mins,
+        func.greatest(0.0, Order.elapsed_mins - Order.promised_time_mins),
+    )
+    bucket_expr = case(
+        (delay_expr <= 1.0, "On Time"),
+        (delay_expr < 10.0, "1-10m"),
+        (delay_expr < 20.0, "10-20m"),
+        (delay_expr < 35.0, "20-35m"),
+        else_="35m+",
+    )
+    tier_columns = [
+        func.count().filter(tier_expr == tier).label(f"tier_{idx}")
+        for idx, tier in enumerate(RISK_TIERS)
+    ]
+    bucket_columns = [
+        func.count().filter(bucket_expr == bucket).label(f"bucket_{idx}")
+        for idx, bucket in enumerate(DELAY_BUCKETS)
+    ]
+    agg_row = (
         await db.execute(
             select(
                 func.count().label("total_orders"),
@@ -84,18 +72,26 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
                     )
                 )
                 .label("delayed_orders"),
-            ).select_from(Order)
+                func.count()
+                .filter(tier_expr.in_(("high", "critical")))
+                .label("high_risk_orders"),
+                *tier_columns,
+                *bucket_columns,
+            )
+            .select_from(Order)
+            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
         )
     ).one()
 
-    high_risk_orders = (
-        await db.scalar(
-            select(func.count())
-            .select_from(Order)
-            .join(latest_pred, latest_pred.c.order_id == Order.id)
-            .where(latest_pred.c.risk_tier.in_(("high", "critical")))
-        )
-    ) or 0
+    high_risk_orders = agg_row.high_risk_orders
+    risk_distribution = [
+        {"name": tier.capitalize(), "value": getattr(agg_row, f"tier_{idx}")}
+        for idx, tier in enumerate(RISK_TIERS)
+    ]
+    delay_distribution = [
+        {"bucket": bucket, "count": getattr(agg_row, f"bucket_{idx}")}
+        for idx, bucket in enumerate(DELAY_BUCKETS)
+    ]
 
     refund_row = (
         await db.execute(
@@ -118,46 +114,6 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
             .where(Escalation.decision == "pending")
         )
     ) or 0
-
-    # --- Risk distribution: GROUP BY on the latest prediction tier ---
-    tier_expr = func.coalesce(latest_pred.c.risk_tier, literal("low")).label("tier")
-    tier_rows = (
-        await db.execute(
-            select(tier_expr, func.count().label("cnt"))
-            .select_from(Order)
-            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
-            .group_by(tier_expr)
-        )
-    ).all()
-    tier_counts = {tier: count for tier, count in tier_rows}
-    risk_distribution = [
-        {"name": tier.capitalize(), "value": tier_counts.get(tier, 0)} for tier in RISK_TIERS
-    ]
-
-    # --- Delay distribution: bucket in SQL using the latest prediction (or SLA gap) ---
-    delay_expr = func.coalesce(
-        latest_pred.c.predicted_delay_mins,
-        func.greatest(0.0, Order.elapsed_mins - Order.promised_time_mins),
-    )
-    bucket_expr = case(
-        (delay_expr <= 1.0, "On Time"),
-        (delay_expr < 10.0, "1-10m"),
-        (delay_expr < 20.0, "10-20m"),
-        (delay_expr < 35.0, "20-35m"),
-        else_="35m+",
-    ).label("bucket")
-    bucket_rows = (
-        await db.execute(
-            select(bucket_expr, func.count().label("cnt"))
-            .select_from(Order)
-            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
-            .group_by(bucket_expr)
-        )
-    ).all()
-    bucket_counts = {bucket: count for bucket, count in bucket_rows}
-    delay_distribution = [
-        {"bucket": bucket, "count": bucket_counts.get(bucket, 0)} for bucket in DELAY_BUCKETS
-    ]
 
     # --- Resolution categories: GROUP BY approved_action (newest action first) ---
     category_rows = (
@@ -197,7 +153,8 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
         for r in riders.values()
     ]
 
-    # --- Recent orders: bounded LIMIT 8 with a LEFT JOIN to the latest prediction ---
+    # --- Recent orders: bounded LIMIT 8, latest prediction via a LATERAL lookup ---
+    recent_pred = latest_prediction_lateral()
     recent_rows = (
         await db.execute(
             select(
@@ -206,11 +163,12 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
                 Order.status,
                 Order.created_at,
                 Order.restaurant_id,
-                latest_pred.c.predicted_delay_mins,
-                latest_pred.c.sla_breach_prob,
-                latest_pred.c.risk_tier,
+                recent_pred.c.predicted_delay_mins,
+                recent_pred.c.sla_breach_prob,
+                recent_pred.c.risk_tier,
             )
-            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+            .select_from(Order)
+            .outerjoin(recent_pred, true())
             .order_by(Order.created_at.desc())
             .limit(8)
         )
@@ -244,9 +202,9 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
 
     return {
         "kpis": {
-            "total_orders": kpi_row.total_orders,
-            "active_orders": kpi_row.active_orders,
-            "delayed_orders": kpi_row.delayed_orders,
+            "total_orders": agg_row.total_orders,
+            "active_orders": agg_row.active_orders,
+            "delayed_orders": agg_row.delayed_orders,
             "high_risk_orders": high_risk_orders,
             "total_refunds": total_refunds,
             "total_credits": total_credits,
