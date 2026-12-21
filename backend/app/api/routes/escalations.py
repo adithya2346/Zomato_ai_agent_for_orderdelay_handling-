@@ -32,23 +32,31 @@ async def list_escalations(
     db: DbSession,
     decision: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
-    stmt = select(Escalation).order_by(Escalation.created_at.desc())
+    stmt = (
+        select(
+            Escalation,
+            Order.order_code,
+            Order.order_total,
+            Resolution.proposed_action,
+            Resolution.refund_amount,
+        )
+        .outerjoin(Order, Order.id == Escalation.order_id)
+        .outerjoin(Resolution, Resolution.id == Escalation.resolution_id)
+        .order_by(Escalation.created_at.desc())
+    )
     if decision:
         stmt = stmt.where(Escalation.decision == decision)
-    escalations = list((await db.scalars(stmt)).all())
-
-    orders = {o.id: o for o in (await db.scalars(select(Order))).all()}
-    resolutions = {r.id: r for r in (await db.scalars(select(Resolution))).all()}
+    rows = (await db.execute(stmt)).all()
 
     return [
         {
             "id": e.id,
             "order_id": e.order_id,
-            "order_code": orders[e.order_id].order_code if e.order_id in orders else f"ORD-{e.order_id}",
-            "order_total": float(orders[e.order_id].order_total) if e.order_id in orders else 0.0,
+            "order_code": order_code if order_code is not None else f"ORD-{e.order_id}",
+            "order_total": float(order_total) if order_total is not None else 0.0,
             "resolution_id": e.resolution_id,
-            "proposed_action": resolutions[e.resolution_id].proposed_action if e.resolution_id in resolutions else None,
-            "refund_amount": float(resolutions[e.resolution_id].refund_amount) if e.resolution_id in resolutions else 0.0,
+            "proposed_action": proposed_action,
+            "refund_amount": float(refund_amount) if refund_amount is not None else 0.0,
             "reason": e.reason,
             "assigned_to": e.assigned_to,
             "decision": e.decision,
@@ -56,7 +64,7 @@ async def list_escalations(
             "resolved_at": e.resolved_at.isoformat() if e.resolved_at else None,
             "created_at": e.created_at.isoformat(),
         }
-        for e in escalations
+        for e, order_code, order_total, proposed_action, refund_amount in rows
     ]
 
 

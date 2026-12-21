@@ -1,8 +1,7 @@
-from collections import Counter
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import require_authenticated_user
@@ -22,6 +21,44 @@ from app.models import (
 router = APIRouter(prefix="/dashboard", tags=["Dashboard & Analytics"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
+ACTIVE_STATUSES = ("placed", "preparing", "picked_up", "in_transit", "delayed")
+RISK_TIERS = ("low", "medium", "high", "critical")
+DELAY_BUCKETS = ("On Time", "1-10m", "10-20m", "20-35m", "35m+")
+
+
+def _latest_prediction_subquery():
+    """One row per order: the most recent risk prediction (Phase 9.3).
+
+    Replaces the previous "load every prediction, keep the first per order in
+    Python" pattern with a single index-backed window-function subquery that
+    keeps only row_number() == 1 per order_id.
+    """
+    ranked = (
+        select(
+            RiskPrediction.order_id.label("order_id"),
+            RiskPrediction.risk_tier.label("risk_tier"),
+            RiskPrediction.predicted_delay_mins.label("predicted_delay_mins"),
+            RiskPrediction.sla_breach_prob.label("sla_breach_prob"),
+            func.row_number()
+            .over(
+                partition_by=RiskPrediction.order_id,
+                order_by=(RiskPrediction.created_at.desc(), RiskPrediction.id.desc()),
+            )
+            .label("rn"),
+        )
+        .subquery()
+    )
+    return (
+        select(
+            ranked.c.order_id,
+            ranked.c.risk_tier,
+            ranked.c.predicted_delay_mins,
+            ranked.c.sla_breach_prob,
+        )
+        .where(ranked.c.rn == 1)
+        .subquery()
+    )
+
 
 @router.get(
     "/summary",
@@ -29,82 +66,115 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
     dependencies=[Depends(require_authenticated_user)],
 )
 async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
-    orders = list((await db.scalars(select(Order).order_by(Order.created_at.desc()))).all())
+    latest_pred = _latest_prediction_subquery()
+
+    # --- KPIs: computed in SQL as bounded aggregates (no full-table loads) ---
+    kpi_row = (
+        await db.execute(
+            select(
+                func.count().label("total_orders"),
+                func.count()
+                .filter(Order.status.in_(ACTIVE_STATUSES))
+                .label("active_orders"),
+                func.count()
+                .filter(
+                    or_(
+                        Order.status == "delayed",
+                        Order.elapsed_mins > Order.promised_time_mins,
+                    )
+                )
+                .label("delayed_orders"),
+            ).select_from(Order)
+        )
+    ).one()
+
+    high_risk_orders = (
+        await db.scalar(
+            select(func.count())
+            .select_from(Order)
+            .join(latest_pred, latest_pred.c.order_id == Order.id)
+            .where(latest_pred.c.risk_tier.in_(("high", "critical")))
+        )
+    ) or 0
+
+    refund_row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(Resolution.refund_amount), 0).label("refunds"),
+                func.coalesce(func.sum(Resolution.credit_amount), 0).label("credits"),
+            ).where(Resolution.status == "executed")
+        )
+    ).one()
+    total_refunds = round(float(refund_row.refunds), 2)
+    total_credits = round(float(refund_row.credits), 2)
+
+    total_investigations = (
+        await db.scalar(select(func.count()).select_from(OrderInvestigation))
+    ) or 0
+    pending_escalations = (
+        await db.scalar(
+            select(func.count())
+            .select_from(Escalation)
+            .where(Escalation.decision == "pending")
+        )
+    ) or 0
+
+    # --- Risk distribution: GROUP BY on the latest prediction tier ---
+    tier_expr = func.coalesce(latest_pred.c.risk_tier, literal("low")).label("tier")
+    tier_rows = (
+        await db.execute(
+            select(tier_expr, func.count().label("cnt"))
+            .select_from(Order)
+            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+            .group_by(tier_expr)
+        )
+    ).all()
+    tier_counts = {tier: count for tier, count in tier_rows}
+    risk_distribution = [
+        {"name": tier.capitalize(), "value": tier_counts.get(tier, 0)} for tier in RISK_TIERS
+    ]
+
+    # --- Delay distribution: bucket in SQL using the latest prediction (or SLA gap) ---
+    delay_expr = func.coalesce(
+        latest_pred.c.predicted_delay_mins,
+        func.greatest(0.0, Order.elapsed_mins - Order.promised_time_mins),
+    )
+    bucket_expr = case(
+        (delay_expr <= 1.0, "On Time"),
+        (delay_expr < 10.0, "1-10m"),
+        (delay_expr < 20.0, "10-20m"),
+        (delay_expr < 35.0, "20-35m"),
+        else_="35m+",
+    ).label("bucket")
+    bucket_rows = (
+        await db.execute(
+            select(bucket_expr, func.count().label("cnt"))
+            .select_from(Order)
+            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+            .group_by(bucket_expr)
+        )
+    ).all()
+    bucket_counts = {bucket: count for bucket, count in bucket_rows}
+    delay_distribution = [
+        {"bucket": bucket, "count": bucket_counts.get(bucket, 0)} for bucket in DELAY_BUCKETS
+    ]
+
+    # --- Resolution categories: GROUP BY approved_action (newest action first) ---
+    category_rows = (
+        await db.execute(
+            select(Resolution.approved_action, func.count().label("cnt"))
+            .group_by(Resolution.approved_action)
+            .order_by(func.max(Resolution.created_at).desc())
+        )
+    ).all()
+    resolution_categories = [
+        {"action": action, "count": count} for action, count in category_rows
+    ]
+
+    # --- Dimension tables (small, bounded) for performance charts & name lookups ---
     restaurants = {r.id: r for r in (await db.scalars(select(Restaurant))).all()}
     riders = {r.id: r for r in (await db.scalars(select(Rider))).all()}
-    predictions = list(
-        (await db.scalars(select(RiskPrediction).order_by(RiskPrediction.created_at.desc()))).all()
-    )
-    resolutions = list((await db.scalars(select(Resolution).order_by(Resolution.created_at.desc()))).all())
-    investigations = list(
-        (await db.scalars(select(OrderInvestigation).order_by(OrderInvestigation.created_at.desc()))).all()
-    )
-    escalations = list((await db.scalars(select(Escalation))).all())
-    notifications = list(
-        (await db.scalars(select(Notification).order_by(Notification.sent_at.desc()).limit(25))).all()
-    )
-    rider_alerts = list(
-        (await db.scalars(select(RiderAlert).order_by(RiderAlert.created_at.desc()).limit(25))).all()
-    )
 
-    latest_pred: dict[int, RiskPrediction] = {}
-    for p in predictions:
-        if p.order_id not in latest_pred:
-            latest_pred[p.order_id] = p
-
-    active_statuses = {"placed", "preparing", "picked_up", "in_transit", "delayed"}
-    total_orders = len(orders)
-    active_orders = sum(1 for o in orders if o.status in active_statuses)
-    delayed_orders = sum(
-        1 for o in orders if o.status == "delayed" or o.elapsed_mins > o.promised_time_mins
-    )
-    high_risk_orders = sum(
-        1
-        for o in orders
-        if o.id in latest_pred and latest_pred[o.id].risk_tier in {"high", "critical"}
-    )
-
-    executed_resolutions = [r for r in resolutions if r.status == "executed"]
-    total_refunds = round(sum(float(r.refund_amount) for r in executed_resolutions), 2)
-    total_credits = round(sum(float(r.credit_amount) for r in executed_resolutions), 2)
-    pending_escalations = sum(1 for e in escalations if e.decision == "pending")
-
-    # Risk distribution
-    risk_counts = Counter(
-        latest_pred[o.id].risk_tier if o.id in latest_pred else "low" for o in orders
-    )
-    risk_distribution = [
-        {"name": tier.capitalize(), "value": risk_counts.get(tier, 0)}
-        for tier in ("low", "medium", "high", "critical")
-    ]
-
-    # Delay distribution buckets
-    delay_buckets = {"On Time": 0, "1-10m": 0, "10-20m": 0, "20-35m": 0, "35m+": 0}
-    for o in orders:
-        d = (
-            latest_pred[o.id].predicted_delay_mins
-            if o.id in latest_pred
-            else max(0.0, o.elapsed_mins - o.promised_time_mins)
-        )
-        if d <= 1.0:
-            delay_buckets["On Time"] += 1
-        elif d < 10.0:
-            delay_buckets["1-10m"] += 1
-        elif d < 20.0:
-            delay_buckets["10-20m"] += 1
-        elif d < 35.0:
-            delay_buckets["20-35m"] += 1
-        else:
-            delay_buckets["35m+"] += 1
-    delay_distribution = [{"bucket": k, "count": v} for k, v in delay_buckets.items()]
-
-    # Resolution categories
-    res_counts = Counter(r.approved_action for r in resolutions)
-    resolution_categories = [
-        {"action": k, "count": v} for k, v in res_counts.items()
-    ]
-
-    # Restaurant performance
     restaurant_performance = [
         {
             "name": r.name.split(" ")[0],
@@ -116,7 +186,6 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
         for r in restaurants.values()
     ]
 
-    # Rider performance
     rider_performance = [
         {
             "name": r.name.split(" ")[0],
@@ -128,29 +197,60 @@ async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
         for r in riders.values()
     ]
 
+    # --- Recent orders: bounded LIMIT 8 with a LEFT JOIN to the latest prediction ---
+    recent_rows = (
+        await db.execute(
+            select(
+                Order.id,
+                Order.order_code,
+                Order.status,
+                Order.created_at,
+                Order.restaurant_id,
+                latest_pred.c.predicted_delay_mins,
+                latest_pred.c.sla_breach_prob,
+                latest_pred.c.risk_tier,
+            )
+            .outerjoin(latest_pred, latest_pred.c.order_id == Order.id)
+            .order_by(Order.created_at.desc())
+            .limit(8)
+        )
+    ).all()
     recent_orders = [
         {
-            "id": o.id,
-            "order_code": o.order_code,
-            "restaurant_name": restaurants[o.restaurant_id].name if o.restaurant_id in restaurants else "Unknown",
-            "status": o.status,
-            "predicted_delay_mins": round(latest_pred[o.id].predicted_delay_mins, 1) if o.id in latest_pred else 0.0,
-            "sla_breach_prob": round(latest_pred[o.id].sla_breach_prob, 3) if o.id in latest_pred else 0.0,
-            "risk_tier": latest_pred[o.id].risk_tier if o.id in latest_pred else "low",
-            "created_at": o.created_at.isoformat(),
+            "id": row.id,
+            "order_code": row.order_code,
+            "restaurant_name": restaurants[row.restaurant_id].name
+            if row.restaurant_id in restaurants
+            else "Unknown",
+            "status": row.status,
+            "predicted_delay_mins": round(row.predicted_delay_mins, 1)
+            if row.predicted_delay_mins is not None
+            else 0.0,
+            "sla_breach_prob": round(row.sla_breach_prob, 3)
+            if row.sla_breach_prob is not None
+            else 0.0,
+            "risk_tier": row.risk_tier if row.risk_tier is not None else "low",
+            "created_at": row.created_at.isoformat(),
         }
-        for o in orders[:8]
+        for row in recent_rows
     ]
+
+    notifications = list(
+        (await db.scalars(select(Notification).order_by(Notification.sent_at.desc()).limit(25))).all()
+    )
+    rider_alerts = list(
+        (await db.scalars(select(RiderAlert).order_by(RiderAlert.created_at.desc()).limit(25))).all()
+    )
 
     return {
         "kpis": {
-            "total_orders": total_orders,
-            "active_orders": active_orders,
-            "delayed_orders": delayed_orders,
+            "total_orders": kpi_row.total_orders,
+            "active_orders": kpi_row.active_orders,
+            "delayed_orders": kpi_row.delayed_orders,
             "high_risk_orders": high_risk_orders,
             "total_refunds": total_refunds,
             "total_credits": total_credits,
-            "total_investigations": len(investigations),
+            "total_investigations": total_investigations,
             "pending_escalations": pending_escalations,
         },
         "charts": {
