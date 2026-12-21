@@ -17,6 +17,8 @@ from app.models import (
 from app.services.policy_engine import PolicyEngine, PolicyEvaluationInput
 from app.services.refund_service import DuplicateTransactionError, SimulatedRefundService
 
+pytestmark = pytest.mark.usefixtures("auth_override")
+
 
 async def _create_test_order(
     order_total: Decimal = Decimal("400.00"),

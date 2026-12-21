@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import require_authenticated_user
 from app.core.database import get_db
 from app.models import (
     Escalation,
@@ -22,7 +23,11 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard & Analytics"])
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-@router.get("/summary", summary="Get live KPIs, distributions, and analytics from PostgreSQL")
+@router.get(
+    "/summary",
+    summary="Get live KPIs, distributions, and analytics from PostgreSQL",
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def get_dashboard_summary(db: DbSession) -> dict[str, Any]:
     orders = list((await db.scalars(select(Order).order_by(Order.created_at.desc()))).all())
     restaurants = {r.id: r for r in (await db.scalars(select(Restaurant))).all()}

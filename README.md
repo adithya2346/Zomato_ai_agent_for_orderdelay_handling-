@@ -120,8 +120,60 @@ Errors: `401` when the `Authorization` header is missing or the token is invalid
 `403` when the account has been deactivated since the token was issued. Password hashes
 are never included in any response.
 
-> Provisioning of accounts (initial admin) and role-based endpoint protection are handled
-> in later Phase 8 steps.
+---
+
+## Role-Based Access Control (RBAC)
+
+Phase 8.3 protects the API with reusable FastAPI dependencies. Every protected request
+is authenticated from its bearer token **and** the caller is reloaded from the database,
+so authorization always reflects the *current* persisted `role` and `is_active` flag —
+the JWT `role` claim is never trusted for an access decision.
+
+- `401 Unauthorized` — the `Authorization` header is missing or the token is invalid/expired.
+- `403 Forbidden` — the token is valid but the account is inactive or lacks the required role.
+
+### Roles
+
+| Role | Description |
+| :--- | :--- |
+| `admin` | Full administrative access. Superset of `operations`. |
+| `operations` | Operational access (orders, resolutions, investigations) but **not** administrative configuration. |
+
+### Permission Matrix
+
+| Method | Path | Public | Authenticated | `operations` | `admin` |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `GET` | `/api/v1/health` | ✅ | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/auth/login` | ✅ | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/auth/me` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/orders` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/orders/{order_id}` | – | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/orders/simulate` | – | – | ✅ | ✅ |
+| `POST` | `/api/v1/predictions/score` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/predictions/metrics` | – | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/resolutions/evaluate` | – | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/resolutions/execute` | – | – | ✅ | ✅ |
+| `GET` | `/api/v1/resolutions/history` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/resolutions/refunds/{order_id}` | – | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/agent/investigate` | – | – | ✅ | ✅ |
+| `GET` | `/api/v1/agent/investigations` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/agent/investigations/{investigation_id}` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/escalations` | – | ✅ | ✅ | ✅ |
+| `POST` | `/api/v1/escalations/{escalation_id}/decide` | – | – | ✅ | ✅ |
+| `GET` | `/api/v1/dashboard/summary` | – | ✅ | ✅ | ✅ |
+| `GET` | `/api/v1/policies` | – | ✅ | ✅ | ✅ |
+| `PUT` | `/api/v1/policies/{policy_id}` | – | – | – | ✅ |
+
+### Dependencies
+
+| Dependency | Effect |
+| :--- | :--- |
+| `get_current_user` | Validates the bearer token and returns the active database user. |
+| `require_authenticated_user` | Allows any authenticated, active user. |
+| `require_operations` | Allows `operations` and `admin` (admin is a superset). |
+| `require_admin` | Allows `admin` only. |
+
+> Provisioning of accounts (initial admin) is handled in a later Phase 8 step.
 
 ---
 

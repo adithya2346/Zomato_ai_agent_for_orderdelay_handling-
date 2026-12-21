@@ -9,6 +9,8 @@ from app.core.database import AsyncSessionLocal
 from app.main import app
 from app.models import Order, Restaurant, Rider
 
+pytestmark = pytest.mark.usefixtures("auth_override")
+
 
 async def _cleanup_orders(order_ids: list[int]) -> None:
     async with AsyncSessionLocal() as session:

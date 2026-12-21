@@ -21,6 +21,8 @@ from app.models import (
     RiskPrediction,
 )
 
+pytestmark = pytest.mark.usefixtures("auth_override")
+
 
 async def _create_order(
     order_total: Decimal = Decimal("500.00"),

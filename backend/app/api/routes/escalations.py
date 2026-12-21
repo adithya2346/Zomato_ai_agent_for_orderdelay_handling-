@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import require_authenticated_user, require_operations
 from app.core.database import get_db
 from app.models import AgentAuditLog, Escalation, Order, Resolution
 from app.services.notification_service import notification_service
@@ -22,7 +23,11 @@ class EscalationDecisionRequest(BaseModel):
     assigned_to: str = Field(default="ops_lead", max_length=120)
 
 
-@router.get("", summary="List human-in-the-loop escalations")
+@router.get(
+    "",
+    summary="List human-in-the-loop escalations",
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def list_escalations(
     db: DbSession,
     decision: str | None = Query(default=None),
@@ -55,7 +60,11 @@ async def list_escalations(
     ]
 
 
-@router.post("/{escalation_id}/decide", summary="Approve or reject a pending escalation")
+@router.post(
+    "/{escalation_id}/decide",
+    summary="Approve or reject a pending escalation",
+    dependencies=[Depends(require_operations)],
+)
 async def decide_escalation(
     escalation_id: int,
     payload: EscalationDecisionRequest,

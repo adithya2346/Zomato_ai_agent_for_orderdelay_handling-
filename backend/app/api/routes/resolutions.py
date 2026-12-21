@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import require_authenticated_user, require_operations
 from app.core.database import get_db
 from app.models.audit_log import AgentAuditLog
 from app.models.notification import Notification
@@ -31,6 +32,7 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
     "/evaluate",
     response_model=PolicyEvaluateResponse,
     summary="Evaluate order eligibility against deterministic business policies",
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def evaluate_policy(
     payload: PolicyEvaluateRequest,
@@ -66,6 +68,7 @@ async def evaluate_policy(
     "/execute",
     response_model=ResolutionRead,
     summary="Execute policy-validated order resolution atomically",
+    dependencies=[Depends(require_operations)],
 )
 async def execute_resolution(
     payload: ResolutionExecuteRequest,
@@ -92,6 +95,7 @@ async def execute_resolution(
     "/history",
     response_model=list[ResolutionRead],
     summary="Retrieve order resolution history",
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def get_resolution_history(
     db: DbSession,
@@ -111,6 +115,7 @@ async def get_resolution_history(
     "/refunds/{order_id}",
     response_model=OrderRefundSummaryResponse,
     summary="Retrieve refund, notification, rider alert, and audit details for an order",
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def get_order_refund_summary(
     order_id: int,

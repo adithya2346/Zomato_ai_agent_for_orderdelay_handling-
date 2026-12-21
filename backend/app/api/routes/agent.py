@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import require_authenticated_user, require_operations
 from app.core.database import get_db
 from app.models.investigation import OrderInvestigation
 from app.schemas.agent import InvestigateOrderRequest, OrderInvestigationRead
@@ -18,6 +19,7 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
     "/investigate",
     response_model=OrderInvestigationRead,
     summary="Investigate an order and recommend a policy-validated resolution",
+    dependencies=[Depends(require_operations)],
 )
 async def investigate_order(
     payload: InvestigateOrderRequest,
@@ -39,6 +41,7 @@ async def investigate_order(
     "/investigations",
     response_model=list[OrderInvestigationRead],
     summary="List persisted AI order investigations",
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def list_investigations(
     db: DbSession,
@@ -58,6 +61,7 @@ async def list_investigations(
     "/investigations/{investigation_id}",
     response_model=OrderInvestigationRead,
     summary="Retrieve a specific AI order investigation",
+    dependencies=[Depends(require_authenticated_user)],
 )
 async def get_investigation(
     investigation_id: int,

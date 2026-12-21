@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import require_authenticated_user, require_operations
 from app.core.database import get_db
 from app.models import (
     AgentAuditLog,
@@ -34,7 +35,11 @@ class SimulateOrdersRequest(BaseModel):
     high_risk_bias: bool = False
 
 
-@router.get("", summary="List orders with pagination, search, filters, and latest ML risk")
+@router.get(
+    "",
+    summary="List orders with pagination, search, filters, and latest ML risk",
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def list_orders(
     db: DbSession,
     search: str | None = Query(default=None),
@@ -135,7 +140,11 @@ async def list_orders(
     }
 
 
-@router.get("/{order_id}", summary="Get detailed order telemetry, ML risk, and resolution state")
+@router.get(
+    "/{order_id}",
+    summary="Get detailed order telemetry, ML risk, and resolution state",
+    dependencies=[Depends(require_authenticated_user)],
+)
 async def get_order_detail(order_id: int, db: DbSession) -> dict[str, Any]:
     order = await db.scalar(select(Order).where(Order.id == order_id))
     if order is None:
@@ -339,7 +348,11 @@ async def get_order_detail(order_id: int, db: DbSession) -> dict[str, Any]:
     }
 
 
-@router.post("/simulate", summary="Simulate realistic delivery orders and score them with PyTorch")
+@router.post(
+    "/simulate",
+    summary="Simulate realistic delivery orders and score them with PyTorch",
+    dependencies=[Depends(require_operations)],
+)
 async def simulate_orders(
     payload: SimulateOrdersRequest,
     db: DbSession,

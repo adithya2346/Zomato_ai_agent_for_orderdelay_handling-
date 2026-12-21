@@ -11,6 +11,8 @@ from app.ml.train import train_and_evaluate
 from app.schemas.prediction import PredictionScoreRequest
 from app.services.prediction_service import PredictionService
 
+pytestmark = pytest.mark.usefixtures("auth_override")
+
 
 def test_synthetic_dataset_generation() -> None:
     """Verify synthetic dataset size, reproducibility, and target definitions."""
