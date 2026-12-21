@@ -140,11 +140,10 @@ async def execute_order_resolution(
 
     now = datetime.now(UTC)
 
-    # Duplicate order resolution guard: return rejected audit without overwriting executed resolution
-    if ctx.existing_resolution is not None and ctx.existing_resolution.status in {
-        "executed",
-        "escalated",
-    }:
+    # Duplicate order resolution guard: order_id is unique, so any existing resolution
+    # (executed, escalated, rejected, pending_validation) must block a second insert and
+    # be returned idempotently instead of raising a unique-constraint violation.
+    if ctx.existing_resolution is not None:
         session.add(
             AgentAuditLog(
                 order_id=order.id,

@@ -296,3 +296,47 @@ async def test_ineligible_on_time_order_and_invalid_order_id() -> None:
             assert missing_resp.status_code == 404
     finally:
         await _delete_test_order(order.id)
+
+
+@pytest.mark.asyncio
+async def test_rejected_resolution_reexecution_is_idempotent_not_500() -> None:
+    """A second execute on an order whose prior resolution is 'rejected' must not 500.
+
+    Regression: order_id has a unique constraint, so re-executing after a rejected
+    resolution previously raised a unique-constraint violation (HTTP 500).
+    """
+    order = await _create_test_order(
+        order_total=Decimal("300.00"),
+        status="delivered",
+        promised_time_mins=35,
+        elapsed_mins=28.0,
+    )
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            first = await client.post(
+                "/api/v1/resolutions/execute",
+                json={
+                    "order_id": order.id,
+                    "idempotency_key": f"idem-rej-{uuid.uuid4().hex[:10]}",
+                    "actual_delay_mins": 0.0,
+                    "proposed_action": "partial_refund",
+                },
+            )
+            assert first.status_code == 200
+            assert first.json()["status"] == "rejected"
+
+            second = await client.post(
+                "/api/v1/resolutions/execute",
+                json={
+                    "order_id": order.id,
+                    "idempotency_key": f"idem-rej-again-{uuid.uuid4().hex[:10]}",
+                    "actual_delay_mins": 0.0,
+                    "proposed_action": "partial_refund",
+                },
+            )
+            assert second.status_code == 200
+            assert second.json()["id"] == first.json()["id"]
+            assert second.json()["status"] == "rejected"
+    finally:
+        await _delete_test_order(order.id)
