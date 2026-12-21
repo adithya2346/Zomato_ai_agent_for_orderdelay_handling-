@@ -10,6 +10,7 @@ from app.models.resolution import Resolution
 from app.models.restaurant import Restaurant
 from app.models.rider import Rider
 from app.models.rider_alert import RiderAlert
+from app.models.user import User
 
 __all__ = [
     "AgentAuditLog",
@@ -24,4 +25,5 @@ __all__ = [
     "Rider",
     "RiderAlert",
     "RiskPrediction",
+    "User",
 ]

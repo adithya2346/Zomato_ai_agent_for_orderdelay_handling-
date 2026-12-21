@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     llm_base_url: str = Field(default="")
     llm_timeout_seconds: float = Field(default=15.0, gt=0.0)
 
+    # Authentication / JWT (Phase 8). The secret must be supplied via the environment;
+    # the empty default keeps local/test startup working until token flows land in 8.2.
+    jwt_secret_key: str = Field(default="")
+    jwt_algorithm: str = Field(default="HS256")
+    access_token_expire_minutes: int = Field(default=60, ge=1)
+    refresh_token_expire_days: int = Field(default=7, ge=1)
+
 
 @lru_cache
 def get_settings() -> Settings:
