@@ -86,6 +86,24 @@ def test_connect_args_ignored_for_non_postgres() -> None:
     assert _connect_args(stub) == {}
 
 
+def test_connect_args_omits_statement_cache_size_by_default() -> None:
+    """The asyncpg prepared-statement cache is left at its default (-1)."""
+    settings = get_settings()
+    assert "statement_cache_size" not in _connect_args(settings)
+
+
+def test_connect_args_sets_statement_cache_size_as_int() -> None:
+    """A pooled proxy (Neon/PgBouncer) needs the cache disabled with an int value."""
+    stub = Settings(
+        database_url="postgresql+asyncpg://user:pw@localhost/db",
+        db_statement_cache_size=0,
+        _env_file=None,
+    )
+    args = _connect_args(stub)
+    assert args["statement_cache_size"] == 0
+    assert isinstance(args["statement_cache_size"], int)
+
+
 def test_inference_executor_is_bounded_by_settings() -> None:
     """The inference pool caps concurrency at ML_INFERENCE_MAX_WORKERS."""
     settings = get_settings()

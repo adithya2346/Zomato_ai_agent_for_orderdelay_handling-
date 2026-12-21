@@ -36,6 +36,11 @@ def _connect_args(settings: Settings) -> dict[str, Any]:
     }
     if settings.db_statement_timeout_ms > 0:
         connect_args["command_timeout"] = settings.db_statement_timeout_ms / 1000.0
+    # Phase 10.0: disable the server-side prepared-statement cache (int, not a URL
+    # string) when the deployment sits behind a transaction-pooling proxy such as
+    # Neon's PgBouncer endpoint.
+    if settings.db_statement_cache_size >= 0:
+        connect_args["statement_cache_size"] = settings.db_statement_cache_size
     return connect_args
 
 

@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     db_statement_timeout_ms: int = Field(default=30000, ge=0, le=600000)
     db_idle_tx_timeout_ms: int = Field(default=60000, ge=0, le=600000)
     db_echo: bool = Field(default=False)
+    # Phase 10.0: managed-PostgreSQL connectivity. Neon's pooled (PgBouncer)
+    # endpoint runs in transaction mode and must not use asyncpg's server-side
+    # prepared-statement cache, so set DB_STATEMENT_CACHE_SIZE=0 for that
+    # endpoint. It must reach asyncpg as an int; a URL query value would arrive
+    # as a string, which asyncpg rejects. -1 keeps the asyncpg default.
+    db_statement_cache_size: int = Field(default=-1, ge=-1)
 
     # Phase 9.8: bounded worker pool for CPU-bound PyTorch inference. Keeps the
     # async event loop free while capping simultaneous inference calls so CPUs are
