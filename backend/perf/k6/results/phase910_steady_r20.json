@@ -1,0 +1,59 @@
+{
+  "mode": "steady",
+  "target_rate_rps": 20,
+  "duration": "60s",
+  "base_url": "http://host.docker.internal:8000",
+  "weights": {
+    "dashboard": 0.4,
+    "orders": 0.4,
+    "escalations": 0.2
+  },
+  "endpoints": {
+    "dashboard": {
+      "count": 441,
+      "avg_ms": 764.7464111065763,
+      "min_ms": 162.34823,
+      "p50_ms": 385.925615,
+      "p90_ms": 2295.779315,
+      "p95_ms": 3347.134557,
+      "p99_ms": 4112.408339200001,
+      "max_ms": 4278.348151,
+      "error_rate": 0,
+      "errors": 0
+    },
+    "orders": {
+      "count": 514,
+      "avg_ms": 945.8175275116726,
+      "min_ms": 20.908457,
+      "p50_ms": 620.541343,
+      "p90_ms": 2422.6113511,
+      "p95_ms": 3111.2293600999997,
+      "p99_ms": 4241.047929710001,
+      "max_ms": 6097.939004,
+      "error_rate": 0,
+      "errors": 0
+    },
+    "escalations": {
+      "count": 225,
+      "avg_ms": 311.9872358355556,
+      "min_ms": 17.537634,
+      "p50_ms": 64.964121,
+      "p90_ms": 1104.1961047999998,
+      "p95_ms": 1959.6402173999982,
+      "p99_ms": 2698.4326986799997,
+      "max_ms": 3591.954912,
+      "error_rate": 0,
+      "errors": 0
+    }
+  },
+  "overall": {
+    "total_requests": 1181,
+    "throughput_rps": 18.895962949098188,
+    "error_rate": 0,
+    "checks_pass_rate": 1,
+    "duration_avg_ms": 756.7633644038951,
+    "duration_p50_ms": 439.791989,
+    "duration_p95_ms": 3061.275397,
+    "duration_p99_ms": 4071.5969970000006
+  }
+}
