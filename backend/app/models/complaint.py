@@ -25,6 +25,8 @@ class Complaint(Base):
         ),
         Index("ix_complaints_order_id", "order_id"),
         Index("ix_complaints_status_created", "status", "created_at"),
+        # Phase 9.2: supports customer-history complaint counts in the AI agent.
+        Index("ix_complaints_customer_id", "customer_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

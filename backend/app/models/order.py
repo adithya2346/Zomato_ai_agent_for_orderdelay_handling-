@@ -13,6 +13,7 @@ from sqlalchemy import (
     Numeric,
     String,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -56,6 +57,9 @@ class Order(Base):
         Index("ix_orders_customer_created", "customer_id", "created_at"),
         Index("ix_orders_restaurant_id", "restaurant_id"),
         Index("ix_orders_rider_id", "rider_id"),
+        # Phase 9.2: supports the global "most recent orders first" sort used by the
+        # dashboard and the default order list (previously a full scan + sort).
+        Index("ix_orders_created_at", text("created_at DESC")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

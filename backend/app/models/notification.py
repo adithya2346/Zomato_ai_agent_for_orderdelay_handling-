@@ -1,7 +1,17 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -24,6 +34,8 @@ class Notification(Base):
             name="ck_notifications_valid_status",
         ),
         Index("ix_notifications_order_sent", "order_id", "sent_at"),
+        # Phase 9.2: supports the dashboard's global "latest notifications" feed.
+        Index("ix_notifications_sent_at", text("sent_at DESC")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

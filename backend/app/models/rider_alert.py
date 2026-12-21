@@ -1,7 +1,17 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -30,6 +40,8 @@ class RiderAlert(Base):
         ),
         Index("ix_rider_alerts_rider_created", "rider_id", "created_at"),
         Index("ix_rider_alerts_order_id", "order_id"),
+        # Phase 9.2: supports the dashboard's global "latest rider alerts" feed.
+        Index("ix_rider_alerts_created_at", text("created_at DESC")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

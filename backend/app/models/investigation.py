@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -49,6 +50,8 @@ class OrderInvestigation(Base):
         ),
         Index("ix_order_investigations_order_created", "order_id", "created_at"),
         Index("ix_order_investigations_status", "status"),
+        # Phase 9.2: supports the default "newest first" investigations listing.
+        Index("ix_order_investigations_created_at", text("created_at DESC")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
